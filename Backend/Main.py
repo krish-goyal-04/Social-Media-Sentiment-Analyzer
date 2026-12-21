@@ -12,11 +12,11 @@ and threads can share model weights (more memory efficient than processes).
 from Keyword_Extractor import extract_keywords
 from Sentiment_Analysis import sentiment_analyzer
 import pandas as pd
-from Fetch_Tweets import fetch_tweets_by_page
+from Fetch_Tweets import TweetSearchGone, fetch_tweets_by_page
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from Emotion_Detection import detect_emotion
@@ -90,8 +90,16 @@ async def mainFun(request: QueryRequest):
 
     # Fetch pages one-by-one; as soon as one arrives, start processing it
     # in the background so we overlap network I/O with CPU inference.
-    async for page in fetch_tweets_by_page(request.query, max_tweets=request.max_tweets):
-        tasks.append(asyncio.create_task(process_batch(page)))
+    try:
+        async for page in fetch_tweets_by_page(request.query, max_tweets=request.max_tweets):
+            tasks.append(asyncio.create_task(process_batch(page)))
+    except TweetSearchGone as exc:
+        # Do not return a partial analysis if a later page fails.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     if not tasks:
         return {"tweetsData": [], "keywords": []}

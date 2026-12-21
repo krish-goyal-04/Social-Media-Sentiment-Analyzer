@@ -31,6 +31,10 @@ BACKOFF_BASE = 0.25  # seconds
 BACKOFF_FACTOR = 2.0
 
 
+class TweetSearchGone(RuntimeError):
+    """The search endpoint is gone, so no complete result is available."""
+
+
 async def fetch_page(session, query, cursor=None):
     """Fetch one page of tweets with retries and backoff."""
     params = {"query": query, "queryType": "Top"}
@@ -60,6 +64,9 @@ async def fetch_page(session, query, cursor=None):
                                 "hashtags": [h.get("text") for h in tweet.get("entities", {}).get("hashtags", [])]
                             })
                     return tweets, data.get("next_cursor")
+
+                if resp.status == 410:
+                    raise TweetSearchGone("Tweet search is unavailable (upstream HTTP 410).")
 
                 # 4xx/5xx handling
                 if resp.status == 429 or 500 <= resp.status < 600:
